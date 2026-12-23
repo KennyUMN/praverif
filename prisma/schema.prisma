@@ -1,0 +1,176 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  STAFF
+  KEPALA
+}
+
+enum CareType {
+  RAWAT_JALAN
+  RAWAT_INAP
+}
+
+enum ClaimStatus {
+  PENDING
+  IN_PROGRESS
+  READY
+  RESUBMITTED
+  MERGED
+  EXPIRED
+}
+
+enum EpisodeChoice {
+  MERGED
+  JUSTIFIED
+}
+
+enum RunStatus {
+  RUNNING
+  AWAITING_APPROVAL
+  DONE
+  FAILED
+}
+
+enum ProposalKind {
+  CHANGE_CODE
+  EPISODE_DECISION
+  RESUBMIT
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  EDITED
+  REJECTED
+  STALE
+}
+
+model User {
+  id       String @id @default(cuid())
+  username String @unique
+  name     String
+  role     Role
+}
+
+model Branch {
+  id      String  @id
+  name    String
+  profile Json // RuleProfile, lihat bagian mesin aturan
+  version Int     @default(1)
+  claims  Claim[]
+}
+
+model Patient {
+  id     String  @id
+  name   String
+  mrn    String  @unique // nomor rekam medis sintetis, awalan "SIM-"
+  claims Claim[]
+}
+
+model Claim {
+  id              String         @id // contoh: K-0017
+  patientId       String
+  patient         Patient        @relation(fields: [patientId], references: [id])
+  branchId        String
+  branch          Branch         @relation(fields: [branchId], references: [id])
+  careType        CareType
+  serviceStart    DateTime       @db.Date
+  serviceEnd      DateTime       @db.Date
+  amount          Int // rupiah, sintetis
+  status          ClaimStatus    @default(PENDING)
+  verifierNote    String
+  primaryCode     String
+  secondaryCodes  String[]
+  resume          Json // { fields, signedBy, text }
+  orders          Json // pemeriksaan penunjang yang diminta dokter
+  episodeDecision EpisodeChoice?
+  episodeNote     String?
+  isPreOpConsult  Boolean        @default(false) // konsul toleransi operasi, dipakai R11
+  revision        Int            @default(0) // naik setiap data klaim berubah
+  documents       Document[]
+  lintReports     LintReport[]
+  proposals       Proposal[]
+
+  @@index([patientId, serviceStart])
+  @@index([status, serviceEnd])
+}
+
+model Document {
+  id      String @id @default(cuid())
+  claimId String
+  claim   Claim  @relation(fields: [claimId], references: [id])
+  type    String // SEP | SBPK | BILLING | RESUME | PENUNJANG
+  orderId String @default("") // kosong untuk dokumen non-penunjang
+  content String
+  source  String // IMPORT | LIS | MANUAL
+
+  @@unique([claimId, type, orderId])
+}
+
+model LintReport {
+  id             String   @id @default(cuid())
+  claimId        String
+  claim          Claim    @relation(fields: [claimId], references: [id])
+  claimRevision  Int
+  profileVersion Int
+  findings       Json
+  createdAt      DateTime @default(now())
+}
+
+model AgentRun {
+  id          String        @id @default(cuid())
+  instruction String
+  status      RunStatus     @default(RUNNING)
+  turns       Int           @default(0)
+  history     Json // Content[] mentah dari provider
+  error       String?
+  createdAt   DateTime      @default(now())
+  toolCalls   ToolCallLog[]
+  proposals   Proposal[]
+}
+
+model ToolCallLog {
+  id         String   @id @default(cuid())
+  runId      String
+  run        AgentRun @relation(fields: [runId], references: [id])
+  name       String
+  args       Json
+  result     Json
+  ok         Boolean
+  durationMs Int
+  createdAt  DateTime @default(now())
+}
+
+model Proposal {
+  id            String         @id @default(cuid())
+  runId         String
+  run           AgentRun       @relation(fields: [runId], references: [id])
+  claimId       String
+  claim         Claim          @relation(fields: [claimId], references: [id])
+  claimRevision Int // revisi klaim saat usulan dibuat
+  kind          ProposalKind
+  before        Json
+  after         Json
+  reason        String
+  evidence      String // kutipan persis dari resume atau penunjang
+  status        ProposalStatus @default(PENDING)
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actor     String // "agent" atau username
+  action    String
+  claimId   String?
+  detail    Json
+  createdAt DateTime @default(now())
+}
